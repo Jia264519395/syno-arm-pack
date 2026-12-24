@@ -79,21 +79,30 @@ initrd 里与虚拟机相关的预编译模块（`/usr/lib/modules/`，vermagic 
 
 ## 6. 内核配置（`kernel/configs/pve_arm64_dsm_defconfig`）
 
-以 Synology 官方的 `arch/arm64/configs/rtd161xxb_nas_spi_defconfig` 为底（`scripts/config` 逐项打开后
-`olddefconfig` + `savedefconfig` 得到 422 行的最小差异版），只加虚拟化相关的开关：
+**基线是官方 rtd1619b 产品配置 `synology/synoconfigs/rtd1619b`（6045 行，Synology 实际编译官方内核用的配置）**，
+不是 `arch/arm64/configs/rtd161xxb_nas_spi_defconfig`。
+
+> 踩坑记录：一开始拿 `arch/arm64/configs/rtd161xxb_nas_spi_defconfig` 当基线，能编到链接阶段才报错
+> `undefined reference to __arm64_sys_syno_utime / syno_stat / syno_archive_bit ...`：
+> 那份 defconfig 只是"裸 Linux"底子，`CONFIG_SYNO_FEATURES` 没开（`synology/synoconfigs/Kconfig` 里所有 `SYNO_*`
+> 都包在 `if SYNO_FEATURES` 里），而 Synology 的 arm64 系统调用表 `arch/arm64/kernel/sys.c` 无条件引用了
+> `__arm64_sys_syno_*` 符号。官方产品配置里 `CONFIG_SYNO_FEATURES=y`、`CONFIG_SYNO_SYSTEM_CALL=y`、
+> 乃至 `CONFIG_RD_LZMA=y` 都是现成的，直接用它当基线即可。
+
+在官方产品配置上只做这些改动（`scripts/config` 修改 → `make olddefconfig` → `make savedefconfig` 得 628 行最小差异版）：
 
 | 开关 | 作用 / 坑 |
 |---|---|
-| `CONFIG_LOCALVERSION="+"` | 对齐官方 `5.10.55+` 的 vermagic |
-| `CONFIG_BLK_DEV_INITRD=y` | 官方本来就有；bootloader 传 initrd 必须有 |
-| `CONFIG_RD_LZMA=y` | **官方 defconfig 是 `# CONFIG_RD_LZMA is not set`**（默认只有 `RD_GZIP`），而 PAT 的 `rd.bin` 是 LZMA → 不开内核会直接拒收 initrd（`CONFIG_DECOMPRESS_LZMA` 随之选中） |
-| `CONFIG_PCI_HOST_GENERIC=y` | QEMU virt 的 `pci-host-ecam-generic`，virtio-pci 挂在它下面 |
-| `CONFIG_SERIAL_AMBA_PL011=y` + `SERIAL_AMBA_PL011_CONSOLE=y` | `ttyAMA0` 串口 / `earlycon=pl011,0x9000000` |
-| `CONFIG_VIRTIO_MENU=y` | **官方 defconfig 里 `# CONFIG_VIRTIO_MENU is not set`**，不打开后面所有 VIRTIO 选项都不可见 |
-| `CONFIG_VIRTIO_PCI=y`、`VIRTIO_MMIO=y`、`VIRTIO_BLK=y`、`VIRTIO_NET=y`、`VIRTIO_CONSOLE=y`、`VIRTIO_BALLOON=y`、`HW_RANDOM_VIRTIO=y` | 虚拟磁盘、网卡、控制台、气球、随机数 |
-| `CONFIG_VIRTIO_INPUT=m` | 鼠标键盘（模块，非必需） |
-| `CONFIG_SCSI_LOWLEVEL=y` + `CONFIG_SCSI_VIRTIO=y` | **符号名是 `SCSI_VIRTIO` 不是 `VIRTIO_SCSI`**；且它藏在 `if SCSI_LOWLEVEL && SCSI` 里，要先把 `SCSI_LOWLEVEL` 打开才可见 |
-| 官方本来就有的 | `ARM_GIC=y`、`ARM_GIC_V3=y`、`ARM_PSCI_FW=y`、`ARM_ARCH_TIMER=y`、`ARM_AMBA=y`、`PCI=y`、`PCI_MSI=y`、`SCSI=y`、`BLK_DEV_SD=y`、`EXT4_FS=y`、`USB_SUPPORT`/`USB_STORAGE` 等 |
+| `CONFIG_LOCALVERSION="+"` | 官方产品配置是 `""`；改成 `+` 对齐官方内核 release **`5.10.55+`**，预编译 `synobios.ko` 等 vermagic 才匹配 |
+| `CONFIG_MODULE_SIG` **关闭**（连带 `MODULE_SIG_ALL`） | 官方配置 `MODULE_SIG=y`、`MODULE_SIG_KEY="synology/certs/signing_key.pem"`，而 GPL 源码包里 `synology/certs/` 是空的（私钥只在官方构建系统里），不关会在签名模块时报错；`MODULE_SIG_FORCE` 本来就是关的，预编译 `synobios.ko` 照样能加载 |
+| `CONFIG_SYSTEM_TRUSTED_KEYS=""`、`CONFIG_SYSTEM_REVOCATION_KEYS=""` | 官方指向 `synology/certs/trusted_certificates.pem`，同样不存在 |
+| `CONFIG_PCI_HOST_GENERIC=y` | QEMU virt 的 `pci-host-ecam-generic`，virtio-pci 挂在它下面（官方产品配置没开） |
+| `CONFIG_SERIAL_AMBA_PL011=y` + `SERIAL_AMBA_PL011_CONSOLE=y` | `ttyAMA0` 串口 / `earlycon=pl011,0x9000000`（官方产品配置是 `# ... is not set`） |
+| `CONFIG_VIRTIO_MENU=y`（已有）、`VIRTIO_PCI=y`、`VIRTIO_MMIO=y`、`VIRTIO_BLK=y`、`VIRTIO_NET=y`、`VIRTIO_CONSOLE=y`、`VIRTIO_BALLOON=y`、`HW_RANDOM=y`+`HW_RANDOM_VIRTIO=y`、`VIRTIO_INPUT=m` | 虚拟磁盘、网卡、控制台、气球、随机数；产品配置里只有 `VIRTIO_MENU=y`，其余都是 `not set` |
+| `CONFIG_SCSI_LOWLEVEL=y`（已有）+ `CONFIG_SCSI_VIRTIO=y` | **符号名是 `SCSI_VIRTIO` 不是 `VIRTIO_SCSI`**；它藏在 `if SCSI_LOWLEVEL && SCSI` 里 |
+| 官方产品配置本来就有的 | `CONFIG_RD_LZMA=y`、`CONFIG_BLK_DEV_INITRD=y`、`CONFIG_ARM_GIC=y`、`ARM_GIC_V3=y`、`ARM_PSCI_FW=y`、`ARM_ARCH_TIMER=y`、`ARM_AMBA=y`、`PCI=y`、`PCI_MSI=y`、`SCSI=y`、`BLK_DEV_SD=y`、`EXT4_FS=y`、`BTRFS_FS=y`、Synology 全套 `SYNO_*` 特性 |
+
+round-trip 已校验：`savedefconfig` 的 628 行 defconfig 经 `olddefconfig` 展开后与 6045 行产品配置逐项一致（`diff` 为空）。
 
 确认过 **arm64 没有 `ARCH_VIRT` 符号**（Synology 5.10 树的 `Kconfig.platforms` 里没有），
 QEMU virt 靠通用的 GIC/PSCI/arch timer/PL011 驱动 + 设备树工作，不需要额外平台选项，也不需要自带 DTB。
@@ -103,12 +112,13 @@ QEMU virt 靠通用的 GIC/PSCI/arch timer/PL011 驱动 + 设备树工作，不�
 ```bash
 export CROSS_COMPILE=$PWD/build/toolchain/aarch64-unknown-linux-gnu/bin/aarch64-unknown-linux-gnu-
 cd build/kernel-src/linux-5.10.x
-make ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE pve_arm64_dsm_defconfig
+cp $OLDPWD/kernel/configs/pve_arm64_dsm_defconfig .config
+yes "" | make ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE olddefconfig
 make ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE HOSTCFLAGS="-Wall -fcommon" -j$(nproc) Image modules
 ```
 
 产物：`build/pve-arm64/ds423/kernel-out/arch/arm64/boot/Image` 与同目录 `modules/`；
-`build-kernel.sh` 会复制到 `build/pve-arm64/ds423/uInitrd` 同级的 `Image`（见 `docs/INSTALL-pve-arm64.md`）。
+`build-kernel.sh` 会复制到 `build/pve-arm64/ds423/Image`（见 `docs/INSTALL-pve-arm64.md`）。
 
 > 踩过的坑：`make olddefconfig` 报 `compiler ... not found` 都是 `CROSS_COMPILE` 用了相对路径造成的，必须写绝对路径。
 
@@ -165,6 +175,7 @@ debug 菜单项额外加 `loglevel=8 ignore_loglevel initcall_debug`。
 ## 9. 已知未验证 / 待办
 
 - [x] PAT → initrd 修补 → 重打包 rd.bin（宿主侧，已验证）
+- [x] 内核配置切到官方 rtd1619b 产品配置（`synology/synoconfigs/rtd1619b`）+ virtio/PL011/PCI_HOST_GENERIC，`SYNO_SYSTEM_CALL` 等符号齐全
 - [x] GRUB arm64 standalone EFI 在 AAVMF + virtio-scsi 盘上启动并显示菜单、读到 `/boot/Image`（占位内核验证）
 - [ ] 自编内核在 QEMU TCG（`scripts/qemu-arm64-test.sh --mode kernel` / `--mode uefi`）下走到 DSM `/init`，见 PROGRESS 阶段 3 的实测记录
 - [ ] 在真正的 PVE arm64 宿主机上跑 `scripts/pve-arm64-vm.sh` 建 VM、`qm start` + `qm terminal` 看日志
