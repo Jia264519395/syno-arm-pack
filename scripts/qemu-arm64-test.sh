@@ -72,8 +72,9 @@ T="$(mktemp -d "${WORK}/tmp.XXXXXX")"
 cleanup() { rm -rf "${T}"; }
 trap cleanup EXIT
 
-DISK="${WORK}/data.qcow2"
-[ -f "${DISK}" ] || qemu-img create -f qcow2 "${DISK}" "${DISK_GB}G" >/dev/null
+# 用 raw 稀疏盘（某些 overlay/网络文件系统上 qcow2 的 fcntl 锁会失败）
+DISK="${WORK}/data.img"
+[ -s "${DISK}" ] || truncate -s "${DISK_GB}G" "${DISK}"
 
 MACHINE_ARGS=(-M "virt")
 [ -n "${GIC}" ] && MACHINE_ARGS=(-M "virt,gic-version=${GIC}")
@@ -82,7 +83,7 @@ COMMON_ARGS=(
   -cpu "${CPU}" -smp "${SMP}" -m "${MEM}"
   -display none -monitor none -no-reboot
   -serial "file:${LOG}"
-  -drive "file=${DISK},if=none,id=hd0,format=qcow2,cache=unsafe"
+  -drive "file=${DISK},if=none,id=hd0,format=raw,cache=unsafe,file.locking=off"
   -device virtio-scsi-pci,id=scsi0
   -device scsi-hd,drive=hd0,bus=scsi0.0
   -nic user,model=virtio-net-pci
@@ -121,7 +122,7 @@ elif [ "${MODE}" = "uefi" ]; then
   timeout "${TIMEOUT}" qemu-system-aarch64 "${COMMON_ARGS[@]}" \
     -drive "if=pflash,format=raw,readonly=on,file=${CODE}" \
     -drive "if=pflash,format=raw,file=${VARS}" \
-    -drive "file=${BOOT_IMG},if=none,id=boot0,format=raw,readonly=on" \
+    -drive "file=${BOOT_IMG},if=none,id=boot0,format=raw,readonly=on,file.locking=off" \
     -device virtio-scsi-pci,id=scsi1 \
     -device scsi-hd,drive=boot0,bus=scsi1.0,bootindex=0 || true
 else

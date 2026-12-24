@@ -86,6 +86,14 @@ insmod part_gpt
 insmod fat
 insmod ext2
 insmod gzio
+# 独立 EFI 的默认 root 是内嵌 memdisk，必须切到 ESP 分区（卷标 ${BOOT_FS_LABEL:-SYNOARM}）才能读 /boot/Image
+search --no-floppy --label --set=root ${BOOT_FS_LABEL:-SYNOARM}
+if test -z "\$root"; then
+  set root=(hd0,gpt1)
+fi
+if test "\$root" = "(memdisk)"; then
+  set root=(hd0,gpt1)
+fi
 
 menuentry "Synology DSM ${DSM_PAT_VERSION} (${DSM_MODEL}) — ${BOARD_ID}" {
   echo "Loading Synology DSM ${DSM_MODEL} kernel..."
@@ -114,7 +122,7 @@ TMP_CFG="$(mktemp "${TMPDIR:-/tmp}/grub-cfg.XXXXXX")"
 cp -f "${BOOT_ROOT}/boot/grub/grub.cfg" "${TMP_CFG}"
 grub-mkstandalone -O arm64-efi \
   -d "${GRUB_ARM64_DIR}" \
-  --modules="part_gpt fat ext2 gzio linux normal boot configfile search search_fs_file echo test true sleep halt reboot serial terminal efi_gop all_video minicmd ls cat help" \
+  --modules="part_gpt fat ext2 gzio linux normal boot configfile search search_fs_file search_label search_fs_uuid echo test true sleep halt reboot serial terminal efi_gop all_video minicmd ls cat help" \
   -o "${BOOTEFI}" \
   "boot/grub/grub.cfg=${TMP_CFG}" 2>&1 | tail -2 || die "grub-mkstandalone failed"
 rm -f "${TMP_CFG}"
