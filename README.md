@@ -1,12 +1,24 @@
 # s805-syno-pack
 
-把群晖 DSM 7.4（armada38x / DS116，Linux 3.10.108，ARMv7 32 位）移植到**晶晨 S805 玩客云（OneCloud）**的构建工具链。
+把群晖 DSM 7.4（armada38x，Linux 3.10.108，ARMv7 32 位）移植到**晶晨 S805** 盒子（**玩客云 OneCloud**、**赚钱宝二代 WS1508**）的构建工具链。
 
 本仓库是 [rk_syno_pack](https://github.com/931122/rk_syno_pack) 的 S805 分支思路移植：同样"编译定制内核 → 修补官方 PAT 里的 initrd → 打包启动介质"，但目标平台从 64 位 ARMv8（rk3399/rk3566/rk3568 + DS423）整体换成 32 位 ARMv7（Amlogic meson8b + armada38x DS116）。
 
 > 状态：**骨架 + host 侧可构建阶段（未上真机）**。里程碑见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
-## 目标硬件
+## 目标板卡
+
+| 板卡 | BOARD_ID | 硬件 | DSM 身份 | PAT |
+|---|---|---|---|---|
+| 玩客云 OneCloud / WS1608 | `s805-onecloud` | S805 / 1GB DDR3 / 8GB eMMC / RTL8211F 千兆 / 2×USB2.0 / HDMI / TF 槽 | DS116（1 盘位 1GB） | `DSM_DS116_90080.pat` |
+| 赚钱宝二代 / 赚钱宝 Pro WS1508 | `s805-zqb2` | S805 / 512MB DDR3 / 32Gbit NAND（≈4GB，偏小）/ 100Mbps / 1×USB2.0 OTG / 无 HDMI / TTL 4 圆孔 | DS216J（2 盘位 512MB） | `DSM_DS216j_90080.pat` |
+
+```bash
+./build.sh boards
+./build.sh pat s805-zqb2      # 或 select 后直接 ./build.sh pat
+```
+
+### 玩客云细节
 
 | 项 | 玩客云 |
 |---|---|
@@ -16,6 +28,12 @@
 | 网络 | Realtek RTL8211F 千兆（RGMII） |
 | 显示 | HDMI（DSM 当无头设备用） |
 | 引导 | 厂商 u-boot（社区 hinas 底包可直接 `bootm` 引导 zImage+ramdisk） |
+
+### 赚钱宝二代细节
+
+- 与玩客云同一颗 S805，刷机方式一致（USB Burning Tool + 短接 USB OTG 口）；社区 Armbian 已验证可跑。
+- 内存只有 512MB → 用 DS216j 身份更合适；内置 4GB NAND 装 DSM 偏小，**建议外挂 USB 盘装 DSM**。
+- 百兆网口（RGMII 百兆 PHY），无 HDMI，调试靠板载 4 个圆孔 TTL（115200 8N1：空/G/TX/RX）。
 
 ## 目标 DSM 平台
 

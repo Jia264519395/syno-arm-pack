@@ -41,6 +41,18 @@
   - 二次解包确认：`s805_sync_model_dtb.sh` 已安装、钩子在 `linuxrc.syno.impl:937`、`reboot.cgi:37` 已改为 `/sbin/reboot -f`。
   - sha256：`435dac621c854b9d6b1a62f7fe0047896fad4cf6aee9b24fb0298e31e0840901`
 
+## 阶段 1.5 — 新增板卡：赚钱宝二代 WS1508（`s805-zqb2`）
+
+- 硬件：S805 / 512MB DDR3 / 32Gbit NAND（≈4GB）/ 100Mbps 网口 / 1×USB2.0 OTG / 无 HDMI；板载 4 圆孔 TTL（115200 8N1）。
+- 板级配置 `boards/s805-zqb2.conf`：DSM 身份 **DS216J**（armada38x，2 盘位，512MB，DSM 7.4 仍支持），
+  `maxdisks=2`、`internalportcfg=0x3`、`usbportcfg=0x30000`，DTB 名 `meson8b-ws1508-dsm.dtb`。
+- `common.sh` 增加 `pat_model_name()`：DS216J → `DSM_DS216j_90080.pat`（官方文件名 j 小写，大写会 404）。
+- `./build.sh pat s805-zqb2` 已跑通：
+  - PAT `DSM_DS216j_90080.pat`（7.4.1-90080，322MB）→ rd.bin 原始 3,379,835 字节 → 修补后 3,380,685 字节；
+  - `dumpimage -l`：`ARM Linux RAMDisk Image`，Image Name `synology_armada38x_ds216j 90080`；
+  - 修补后 `synoinfo.conf`：`maxdisks="2" internalportcfg="0x3" usbportcfg="0x30000"`；
+  - sha256：`d60b06c0ae3936bd1d6268392d53761931d0c3f491f2506d2cc07f7c63b6ac84`
+
 ## 阶段 2 — 内核（进行中）
 
 - 已下载并解压 Synology `linux-3.10.x-bsp` + `armada38x` 工具链到 `build/`（不入库，`./build.sh fetch` 可复现）。

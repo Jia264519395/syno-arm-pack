@@ -45,6 +45,13 @@ else
   warn "kernel/configs/${KERNEL_DEFCONFIG} 不存在，回退到 Synology 官方基线 synoconfigs/${DSM_PLATFORM_ARCH}"
   cp -f "${base}" "${KERNEL_SRC}/.config"
 fi
+# Synology 的 armada38x 配置默认 CONFIG_MODULE_SIG=y，构建时需要 /lnxscripts/config/signing_key
+# （只随官方构建系统提供，GPL 包里没有）。社区构建关闭模块签名即可：
+#   - MODULE_SIG_FORCE 在官方配置里本来就是关的，所以预编译的 synobios.ko 照样能加载
+if [ -x "${KERNEL_SRC}/scripts/config" ]; then
+  "${KERNEL_SRC}/scripts/config" --disable MODULE_SIG --disable MODULE_SIG_ALL \
+    --disable SYNO_MODULE_SIG_BLACKLIST 2>/dev/null || true
+fi
 (
   cd "${KERNEL_SRC}"
   yes "" | make ARCH="${KERNEL_ARCH}" CROSS_COMPILE="${CROSS_COMPILE}" oldconfig >/dev/null 2>&1 || \

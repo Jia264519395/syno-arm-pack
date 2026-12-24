@@ -27,20 +27,35 @@ pat_build_for_version() {
   esac
 }
 
+# PAT 文件名里机型的官方大小写（DSM_DS216j_90080.pat 之类）
+pat_model_name() {
+  case "${1:-DS116}" in
+    DS216J) printf 'DS216j\n' ;;
+    DS218J) printf 'DS218j\n' ;;
+    DS416J) printf 'DS416j\n' ;;
+    DS416SLIM) printf 'DS416slim\n' ;;
+    DS419SLIM) printf 'DS419slim\n' ;;
+    *) printf '%s\n' "${1:-DS116}" ;;
+  esac
+}
+
 pat_url() {
   local ver="${DSM_PAT_VERSION:-7.4.1}"
   local build model_upper
   build="$(pat_build_for_version "${ver}")"
   model_upper="$(printf '%s' "${DSM_MODEL}" | tr '[:lower:]' '[:upper:]')"
+  local pat_model
+  pat_model="$(pat_model_name "${DSM_MODEL}")"
   printf 'https://global.synologydownload.com/download/DSM/release/%s/%s/DSM_%s_%s.pat\n' \
-    "${ver}" "${build}" "${model_upper}" "${build}"
+    "${ver}" "${build}" "${pat_model}" "${build}"
 }
 
 pat_local_file() {
   local ver="${DSM_PAT_VERSION:-7.4.1}"
-  local build
+  local build pat_model
   build="$(pat_build_for_version "${ver}")"
-  printf '%s/DSM_%s_%s.pat\n' "${DOWNLOAD_DIR}" "${DSM_MODEL}" "${build}"
+  pat_model="$(pat_model_name "${DSM_MODEL}")"
+  printf '%s/DSM_%s_%s.pat\n' "${DOWNLOAD_DIR}" "${pat_model}" "${build}"
 }
 
 download_pat() {
