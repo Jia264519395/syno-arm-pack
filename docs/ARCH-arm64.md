@@ -89,20 +89,21 @@ initrd 里与虚拟机相关的预编译模块（`/usr/lib/modules/`，vermagic 
 > `__arm64_sys_syno_*` 符号。官方产品配置里 `CONFIG_SYNO_FEATURES=y`、`CONFIG_SYNO_SYSTEM_CALL=y`、
 > 乃至 `CONFIG_RD_LZMA=y` 都是现成的，直接用它当基线即可。
 
-在官方产品配置上只做这些改动（`scripts/config` 修改 → `make olddefconfig` → `make savedefconfig` 得 628 行最小差异版）：
+在官方产品配置上只做这些改动（`scripts/config` 修改 → `make olddefconfig` → `make savedefconfig` 得 626 行最小差异版）：
 
 | 开关 | 作用 / 坑 |
 |---|---|
 | `CONFIG_LOCALVERSION="+"` | 官方产品配置是 `""`；改成 `+` 对齐官方内核 release **`5.10.55+`**，预编译 `synobios.ko` 等 vermagic 才匹配 |
 | `CONFIG_MODULE_SIG` **关闭**（连带 `MODULE_SIG_ALL`） | 官方配置 `MODULE_SIG=y`、`MODULE_SIG_KEY="synology/certs/signing_key.pem"`，而 GPL 源码包里 `synology/certs/` 是空的（私钥只在官方构建系统里），不关会在签名模块时报错；`MODULE_SIG_FORCE` 本来就是关的，预编译 `synobios.ko` 照样能加载 |
 | `CONFIG_SYSTEM_TRUSTED_KEYS=""`、`CONFIG_SYSTEM_REVOCATION_KEYS=""` | 官方指向 `synology/certs/trusted_certificates.pem`，同样不存在 |
+| `CONFIG_DEBUG_INFO=n`、`CONFIG_DEBUG_INFO_BTF=n` | 官方产品配置开了 `DEBUG_INFO=y` + `DEBUG_INFO_BTF=y`（需要 pahole/libelf，且 2 核 4GB 机器上链接带调试信息的 vmlinux 又慢又容易 OOM）；只影响调试符号，不影响功能 |
 | `CONFIG_PCI_HOST_GENERIC=y` | QEMU virt 的 `pci-host-ecam-generic`，virtio-pci 挂在它下面（官方产品配置没开） |
 | `CONFIG_SERIAL_AMBA_PL011=y` + `SERIAL_AMBA_PL011_CONSOLE=y` | `ttyAMA0` 串口 / `earlycon=pl011,0x9000000`（官方产品配置是 `# ... is not set`） |
 | `CONFIG_VIRTIO_MENU=y`（已有）、`VIRTIO_PCI=y`、`VIRTIO_MMIO=y`、`VIRTIO_BLK=y`、`VIRTIO_NET=y`、`VIRTIO_CONSOLE=y`、`VIRTIO_BALLOON=y`、`HW_RANDOM=y`+`HW_RANDOM_VIRTIO=y`、`VIRTIO_INPUT=m` | 虚拟磁盘、网卡、控制台、气球、随机数；产品配置里只有 `VIRTIO_MENU=y`，其余都是 `not set` |
 | `CONFIG_SCSI_LOWLEVEL=y`（已有）+ `CONFIG_SCSI_VIRTIO=y` | **符号名是 `SCSI_VIRTIO` 不是 `VIRTIO_SCSI`**；它藏在 `if SCSI_LOWLEVEL && SCSI` 里 |
 | 官方产品配置本来就有的 | `CONFIG_RD_LZMA=y`、`CONFIG_BLK_DEV_INITRD=y`、`CONFIG_ARM_GIC=y`、`ARM_GIC_V3=y`、`ARM_PSCI_FW=y`、`ARM_ARCH_TIMER=y`、`ARM_AMBA=y`、`PCI=y`、`PCI_MSI=y`、`SCSI=y`、`BLK_DEV_SD=y`、`EXT4_FS=y`、`BTRFS_FS=y`、Synology 全套 `SYNO_*` 特性 |
 
-round-trip 已校验：`savedefconfig` 的 628 行 defconfig 经 `olddefconfig` 展开后与 6045 行产品配置逐项一致（`diff` 为空）。
+round-trip 已校验：`savedefconfig` 的 626 行 defconfig 经 `olddefconfig` 展开后与 6045 行产品配置逐项一致（`diff` 为空）。
 
 确认过 **arm64 没有 `ARCH_VIRT` 符号**（Synology 5.10 树的 `Kconfig.platforms` 里没有），
 QEMU virt 靠通用的 GIC/PSCI/arch timer/PL011 驱动 + 设备树工作，不需要额外平台选项，也不需要自带 DTB。
