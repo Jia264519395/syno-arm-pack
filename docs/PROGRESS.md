@@ -118,3 +118,37 @@
 - `CONFIG_RD_LZMA=y`：官方 defconfig 只有 `RD_GZIP=y`（`RD_LZMA` 未开），而 PAT 的 rd.bin 是 LZMA → 必须开，否则内核拒收 initrd。
 - 官方配置本就有的：`ARM_GIC=y`、`ARM_GIC_V3=y`、`ARM_PSCI_FW=y`、`ARM_ARCH_TIMER=y`、`ARM_AMBA=y`、`PCI=y`、`PCI_MSI=y`、`SCSI=y`、`BLK_DEV_SD=y`、`EXT4_FS=y`、`ACPI` 未开（纯 DT 启动，正合 QEMU virt）。
 - arm64 不需要 `ARCH_VIRT`（arm64 没有这个平台符号，virt 走通用 GIC/PSCI/PL011 驱动 + DT）。
+
+## 里程碑 6：arm64 内核编译成功（官方 rtd1619b 产品配置 + virtio + EFI stub）
+
+配置基线从 `arch/arm64/configs/rtd161xxb_nas_spi_defconfig`（缺 `SYNO_FEATURES`，链接报 `__arm64_sys_syno_*` 未定义）
+切换为官方产品配置 **`synology/synoconfigs/rtd1619b`**（6045 行），改动见 `docs/ARCH-arm64.md` 第 6 节：
+
+- 加：`LOCALVERSION="+"`、`PCI_HOST_GENERIC=y`、`SERIAL_AMBA_PL011(_CONSOLE)=y`、`VIRTIO_PCI/MMIO/BLK/NET/CONSOLE/BALLOON/INPUT`、`HW_RANDOM_VIRTIO`、`SCSI_VIRTIO`、**`CONFIG_EFI=y`**（arm64 默认 y，产品配置里是 not set）。
+- 关：`MODULE_SIG`（`synology/certs/signing_key.pem` 不在 GPL 包内）、`SYSTEM_TRUSTED_KEYS`、`DEBUG_INFO`/`DEBUG_INFO_BTF`（无 pahole；2 核 4GB 构建机省时间/内存）。
+- 内核补丁 `kernel/patches/arm64/0001-sd-syno-virtio-scsi-boot-slot-fallback.patch`：`SYNO_VIRTIO_SCSI_DEVICE=y` 时 `drivers/scsi/sd.c` 引用了只在 KVMX64 平台才定义的 `CONFIG_SYNO_KVMX64_PCI_SLOT_BOOT`；非 KVM 平台补 `#define ... 0xff`，让 virtio-scsi 盘归类为 `SYNO_DISK_VIRTIO_SCSI`（命名 `sata1..`），不会误判成 SYNOBOOT。
+- `CONFIG_EFI=y` 让 Image 带 PE/COFF EFI stub 头——否则 GRUB arm64 的 `linux` 命令报 `plain image kernel not supported - rebuild with CONFIG_(U)EFI_STUB`（先编出的无 EFI 版本在 UEFI 实测验到了这个错）。
+- 最终 `kernel/configs/pve_arm64_dsm_defconfig` 为 624 行 savedefconfig；round-trip `olddefconfig` 与工作 `.config` 逐项一致。
+- 内核 banner：`Linux version 5.10.55+ (...) (aarch64-unknown-linux-gnu-gcc (GCC) 12.2.0, GNU ld (GNU Binutils) 2.38) #2 SMP`；268 个 `.ko`；自编模块 `vermagic=5.10.55+ SMP mod_unload aarch64`，与 PAT 的 `synobios.ko` 一致。
+
+## 里程碑 7：QEMU TCG（x86 宿主）kernel 模式冒烟 —— 走到 DSM 安装模式
+
+`scripts/qemu-arm64-test.sh --mode kernel --timeout 600`（QEMU 6.2 TCG，2 vCPU / 2 GB，virtio-scsi 40G 数据盘 + virtio-net user）。
+日志留存：`build/pve-arm64/test/kernel-mode-success.log`（TCG 很慢，下表是 guest 内秒数）：
+
+| guest 时间 | 现象 |
+|---|---|
+| 0.0s | `Linux version 5.10.55+ ... #2 SMP`；cmdline `root=/dev/md0 rw netif_num=1 syno_hw_version=DS423 ... console=ttyAMA0,115200n8 earlycon=pl011,0x9000000` |
+| 2.1s | `Trying to unpack rootfs image as initramfs...`（`unlzma` 解 LZMA cpio；解压期间出现 soft lockup 警告，是 TCG 太慢，非死锁） |
+| 181s | `rtk_bootstatus_init` 一次 oops（Realtek 私有寄存器在 QEMU virt 不存在；非致命，内核继续） |
+| 297s | `scsi host0: Virtio SCSI HBA` |
+| 314s | `sd 0:0:0:0: [sata1] 83886080 512-byte logical blocks (42.9 GB)` → `Attached SCSI disk`（virtio-scsi 盘 = 内置盘位 `sata1`） |
+| 318s | `Run /init as init process`（DSM initrd 的 `/init` 接管） |
+| 330s | `ds423_synobios: loading out-of-tree module taints kernel`、`synobios open /dev/ttyS1 success`、`synobios: load, major number 201` → 预编译 `synobios.ko` 在自编内核上加载成功 |
+| 340s+ | `eth0` DHCP 10.0.2.15；`minissdpd`、`reg_ssdp_service 10.0.2.15 0000387b860d 7.4-90080 synology_rtd1619b_ds423 eth0`（find.synology.com 可发现 DS423） |
+| 390s | scemd 调 `SetDiskLedStatusByTrigDiskSyno` → `ledtrig_syno_disk_led_on` 空指针 oops（QEMU virt 无 LED 设备；scemd 崩，系统继续） |
+| 413s | `syno_hddmon` 加载 `[FAILED]`（未打印原因，待查） |
+| 418–423s | 无 `/dev/md0`（未装 DSM）→ `The system is going down NOW!` → `reboot: Restarting system`（预期：没装系统时 initrd 退出重启） |
+
+结论：arm64 主线在 QEMU virt 上 **内核、LZMA initrd、virtio-scsi/virtio-net、synobios、DSM initrd `/init` 全部跑通**，停在“未安装 DSM”的安装模式。
+剩余：UEFI 模式（GRUB 引导镜像）实测、PVE arm64 真机（导入镜像 + 上传 PAT 安装）、`syno_hddmon` 加载失败原因、LED oops 静默化。

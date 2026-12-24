@@ -1,0 +1,18 @@
+--- a/drivers/scsi/sd.c
++++ b/drivers/scsi/sd.c
+@@ -4120,6 +4120,15 @@
+ 		return SYNO_DISK_USB;
+ 	}
+ #ifdef CONFIG_SYNO_VIRTIO_SCSI_DEVICE
++#ifndef CONFIG_SYNO_KVMX64_PCI_SLOT_BOOT
++/* syno-arm-pack: SYNO_KVMX64_PCI_SLOT_BOOT is only defined on KVMX64 platforms
++ * (Kconfig.basic depends on SYNO_KVMX64...), while sd.c uses it whenever
++ * SYNO_VIRTIO_SCSI_DEVICE=y (e.g. rtd1619b + SCSI_VIRTIO). Use an impossible
++ * PCI slot so virtio-scsi disks are classified as SYNO_DISK_VIRTIO_SCSI
++ * (never SYNOBOOT).
++ */
++#define CONFIG_SYNO_KVMX64_PCI_SLOT_BOOT 0xff
++#endif
+ 	/* virtio-scsi */
+ 	if (strcmp(sdp->host->hostt->name, "Virtio SCSI HBA") == 0) {
+ 		struct device *virtdev = sdp->host->shost_gendev.parent;
