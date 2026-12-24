@@ -62,6 +62,16 @@
      签名密钥 `/lnxscripts/config/signing_key` 不随 GPL 包发布 → 构建时 `scripts/config --disable MODULE_SIG` 等
      （官方配置 `MODULE_SIG_FORCE` 本来就是关的，预编译 `synobios.ko` 照样能加载）。
   - 工具链：Synology `arm-unknown-linux-gnueabi-gcc` 12.2.0 可正常编译 ARMv7 内核。
-- `[待做]` meson8b 板级移植（`arch/arm/mach-meson`、clk/pinctrl/mmc/stmmac/usb、`meson8b-onecloud-dsm.dts`、`s805_onecloud_dsm_defconfig`）。
-- `[待做]` 内核版本保持 `3.10.108`（空 LOCALVERSION），保证 PAT 里预编译 `synobios.ko` 的 vermagic 能对上。
+- **基线编译成功（2026-12-25，Synology `synoconfigs/armada38x` 原样配置 + gcc 12.2.0，2 核约 40 分钟）**：
+  - 产出 `arch/arm/boot/zImage`：2,243,728 字节（官方 PAT 里 zImage 载荷 2,247,040 字节，差 0.15%，可复现）；
+  - 产出 193 个 `.ko` 模块；
+  - **vermagic 对比**：自编模块 `3.10.108 SMP mod_unload ARMv7 p2v8` 与 PAT 里预编译 `synobios.ko` 的
+    `3.10.108 SMP mod_unload ARMv7 p2v8` **完全一致** → 后续 meson8b 移植保持同配置即可继续复用官方预编译模块。
+- `[待做]` meson8b 板级移植：
+  - 参考树已克隆：Hardkernel `odroidc-3.10.y`（S805/ODROID-C1，Amlogic 3.10 BSP 布局）：
+    `arch/arm/mach-meson8b/`（95 文件）、`drivers/amlogic/{ethernet,mmc,pinctrl,usb,uart,early_init,…}`（56 个子目录）；
+  - 玩客云硬件参考：`meson8b-onecloud.dts`（coolsnowwolf/lede，主线内核风格）：
+    eMMC=SDHC(sdxc_c 引脚 8 线, BOOT_9 复位)、TF=SDIO(sd_b 引脚)、网卡=ethmac RGMII-rxid + RTL8211F、
+    LED=GPIOAO_2/3/4、按键=GPIOAO_5、串口=uart_AO(GPIOAO_0/1)。
+- `[待做]` `kernel/configs/s805_onecloud_dsm_defconfig` + `s805_zqb2_dsm_defconfig`、`kernel/dts/*.dts`。
 - `[待真机]` u-boot 侧：社区 hinas 底包 `boot.scr` 引导（`load mmc 0:1` + `bootm`）实测。
