@@ -10,6 +10,11 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 load_board_profile "${1:-}"
 
+# arm64 / PVE 虚拟机：GPT + ESP(FAT32) + GRUB arm64 镜像，走单独的打包脚本
+if [ "${BOOT_MODE}" = "pve" ]; then
+  exec "${SELF_DIR}/pack-pve-img.sh" "$@"
+fi
+
 need_cmd mkimage
 
 # 输入：内核 uImage、DTB、修补好的 rd.bin（来源优先级：BOARD_OUT_DIR > KERNEL_OUT_DIR > PATCHED_RD_BIN）

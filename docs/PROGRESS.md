@@ -75,3 +75,46 @@
     LED=GPIOAO_2/3/4、按键=GPIOAO_5、串口=uart_AO(GPIOAO_0/1)。
 - `[待做]` `kernel/configs/s805_onecloud_dsm_defconfig` + `s805_zqb2_dsm_defconfig`、`kernel/dts/*.dts`。
 - `[待真机]` u-boot 侧：社区 hinas 底包 `boot.scr` 引导（`load mmc 0:1` + `bootm`）实测。
+---
+
+# 阶段 3 — 统一工程 + arm64 PVE 虚拟机（2026-12-25）
+
+## 里程碑 4：一个仓库同时装 arm32 + arm64（RR 式引导）
+
+- 仓库 `s805-syno-pack` → 改名 **`syno-arm-pack`**（GitHub 自动 301 重定向旧地址），定位升级为"群晖 DSM 的 ARM 引导/移植工程"。
+- `scripts/lib/board.sh` 按 `KERNEL_ARCH` 分流：
+  - `arm`  → `KERNEL_TARGET=zImage`、`INITRD_FORMAT=uimage`、`BOOT_MODE=uboot`、`INITRD_PATCH_SCRIPT=patches/0000-s805-initrd-fixes.sh`
+  - `arm64` → `KERNEL_TARGET=Image`、`INITRD_FORMAT=lzma-cpio`、`BOOT_MODE=pve`、`INITRD_PATCH_SCRIPT=patches/0000-pve-initrd-fixes.sh`
+- `common.sh`：`pack_dir_to_rd` 支持 uImage / 裸 LZMA cpio 两种封装；`patch_synoinfo` 在 `SYNO_MAX_DISKS` 为空时保留 PAT 官方盘位；initrd 修补脚本改为按板卡配置调用。
+- `build-kernel.sh` / `fetch-sources.sh` / `download_and_patch_pat.sh` 全部按板卡/架构参数化；CLI 仍是一套 `./build.sh <cmd> <board>`。
+- 新板卡 `boards/pve-arm64.conf`（arm64，DS423 / rtd1619b / 5.10.55 / BOOT_MODE=pve）。
+- 新增 `scripts/pack-pve-img.sh`（GPT + FAT32 ESP + GRUB arm64 standalone → `.img.gz`）、`scripts/pve-arm64-vm.sh`（`qm` 一键建 VM）、`scripts/qemu-arm64-test.sh`（x86 上 QEMU TCG 冒烟）、`patches/0000-pve-initrd-fixes.sh`。
+
+## 里程碑 5：arm64 物料（全部已验证可解包）
+
+| 物料 | 来源 | 结果 |
+|---|---|---|
+| DS423 PAT | `https://global.synologydownload.com/download/DSM/release/7.4.1/90080/DSM_DS423_90080.pat` | 349,436,983 字节；`VERSION`: `unique="synology_rtd1619b_ds423"`，`productversion="7.4.1"`，`base="90080"` |
+| PAT 内容 | SynoXtract `-l` | `zImage` 4,946,004（**LZMA 压缩的 arm64 Image**，解压后 17,129,470 字节 `Linux kernel ARM64 boot executable Image`）、`rd.bin` 7,360,512（裸 LZMA cpio）、`hda1.tgz` 196MB（DSM 系统根）、`packages/*.spk`、`indexdb.txz` 等 |
+| 官方内核 banner | `strings vmlinux` | `Linux version 5.10.55+ (root@build5) (aarch64-unknown-linux-gnu-gcc (GCC) 12.2.0, GNU ld (GNU Binutils) 2.38) #90080 SMP Wed Jul 22 00:08:48 CST 2026` |
+| initrd 预编译模块 | `rd.bin` → `/usr/lib/modules/` | `synobios.ko`（vermagic `5.10.55+ SMP mod_unload aarch64`）、`syno_hddmon.ko`、`synofsbd.ko`、`synorbd.ko`、`grace.ko`、`r8168.ko`、`dwc3*.ko`、`xhci-*.ko`、`usb-storage` 等 30 个 |
+| initrd synoinfo | `etc.defaults/synoinfo.conf` | `maxdisks="4"`、`platform_name="rtd1619b"`、`unique="synology_rtd1619b_ds423"` |
+| 内核源码 | `.../GPL Source/7.4-90080/rtd1619b/linux-5.10.x.txz`（125,494,060 字节） | 解压 1.1GB；无 `synoconfigs/`，官方配置是 `arch/arm64/configs/rtd161xxb_nas_spi_defconfig`（460 行 savedefconfig 风格） |
+| 工具链 | `.../toolchain/7.4-90080/Realtek RTD16xxb Linux 5.10.55/rtd1619b-gcc1220_glibc236_armv8-GPL.txz`（113,140,660 字节） | `build/toolchain/aarch64-unknown-linux-gnu/bin/aarch64-unknown-linux-gnu-gcc 12.2.0` |
+
+### arm64 PAT → initrd 流水线（`./build.sh pat pve-arm64` 已跑通）
+
+- rd.bin 是**裸 LZMA cpio**（不是 arm32 那种 uImage），`xz -dc --format=lzma | cpio -idm` 解出 605 个文件/目录，`init`/`linuxrc` 是指向 busybox 的符号链接，`linuxrc.syno` 调 `linuxrc.syno.impl`。
+- 修补（`patches/0000-pve-initrd-fixes.sh`）：webman `reboot.cgi` 的 `reboot` → `/sbin/reboot -f`；synoinfo 关 LED 亮度/行为（`support_led_brightness_adjustment="no"`、`support_led_behavior_v2="no"`）；盘位保持官方 `maxdisks=4`。
+- 重打包（`lzma -9`）：7,360,512 → **4,021,426 字节**；`build/out/pve-arm64/ds423/rd.bin` sha256 `6dfacc3e7ef7d2ad77d88ed2dd4691c2141e30224d0ef86114880a184ca3adbc`；二次解包 605 项一致。
+
+### arm64 内核配置（`kernel/configs/pve_arm64_dsm_defconfig`，422 行 savedefconfig）
+
+在 `rtd161xxb_nas_spi_defconfig` 基础上只加虚拟化相关项（其余 3755 项配置保持官方值）：
+
+- `CONFIG_LOCALVERSION="+"` → 内核 release 对齐官方的 **`5.10.55+`**（预编译 `synobios.ko` vermagic `5.10.55+ SMP mod_unload aarch64`）。
+- `CONFIG_PCI_HOST_GENERIC=y`、`CONFIG_SERIAL_AMBA_PL011=y` + `SERIAL_AMBA_PL011_CONSOLE=y`。
+- `CONFIG_VIRTIO_MENU=y` + `VIRTIO_PCI/MMIO/BLK/SCSI/NET/CONSOLE/BALLOON/RNG`、`SCSI_LOWLEVEL=y`（否则 `SCSI_VIRTIO` 被 menu 藏起来）、`HW_RANDOM=y`、`VIRTIO_INPUT=m`。
+- `CONFIG_RD_LZMA=y`：官方 defconfig 只有 `RD_GZIP=y`（`RD_LZMA` 未开），而 PAT 的 rd.bin 是 LZMA → 必须开，否则内核拒收 initrd。
+- 官方配置本就有的：`ARM_GIC=y`、`ARM_GIC_V3=y`、`ARM_PSCI_FW=y`、`ARM_ARCH_TIMER=y`、`ARM_AMBA=y`、`PCI=y`、`PCI_MSI=y`、`SCSI=y`、`BLK_DEV_SD=y`、`EXT4_FS=y`、`ACPI` 未开（纯 DT 启动，正合 QEMU virt）。
+- arm64 不需要 `ARCH_VIRT`（arm64 没有这个平台符号，virt 走通用 GIC/PSCI/PL011 驱动 + DT）。

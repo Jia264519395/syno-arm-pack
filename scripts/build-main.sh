@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# s805-syno-pack 构建入口
-# 用法：./build.sh <command> [args]
+# syno-arm-pack 构建入口（arm32 + arm64 统一）
+# 用法：./build.sh <command> [board] [args]
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,36 +10,41 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SELF_DIR}/common.sh"
 
 usage() {
-  cat <<'EOF'
-s805-syno-pack — 群晖 DSM 7.4 (armada38x/DS116) for Amlogic S805 玩客云
+  cat <<'USAGE'
+syno-arm-pack — 群晖 DSM 的 ARM 引导/移植工程（RR 式引导镜像）：arm64 PVE 虚拟机 + arm32 S805 盒子
 
-用法: ./build.sh <command> [opts]
+用法: ./build.sh <command> [board] [args]
+      （board 省略时用 build/.board 里 select 的默认板卡，都没有则用 pve-arm64）
 
 板卡/环境:
-  boards                     列出可用板卡配置
-  select <board|soc>         设置默认板卡（s805 / onecloud / s805-onecloud）
-  status                     打印当前生效的板卡/路径/版本
-  fetch                      下载 Synology armada38x 内核源码 + 工具链（到 build/ 下）
+  boards                     列出可用板卡（arch=arm64 / arm32）
+  select <board|soc>         设置默认板卡（pve / pve-arm64 / s805 / s805-onecloud / s805-zqb2 ...）
+  status [board]             打印当前生效的板卡/路径/版本
 
 构建:
-  pat                        下载 PAT → SynoXtract 解包 → 修补 initrd → 产出 rd.bin(uImage)
-  patch-initrd [rd.bin]      直接修补已有 rd.bin（默认用 PAT_EXTRACT_DIR/rd.bin）
-  kernel                     编译 Synology 3.10.108 meson8b 内核 → zImage.uImage + dtb + 模块
-  bootimg                    组装引导分区 boot-root/ → boot.scr + boot.img(FAT32)
-  all                        pat → kernel → bootimg
+  fetch [board]              下载 Synology 内核源码 + 官方交叉工具链到 build/ 下
+  pat   [board]              下载 PAT → SynoXtract 解包 → 修补 initrd → 产出 rd.bin
+  patch-initrd [board] [rd]  直接修补已有 rd.bin（跳过 PAT 下载）
+  kernel [board]             编译内核 → Image/zImage + 模块（arm64: Image；arm32: zImage+uImage+dtb）
+  bootimg [board]            组装引导镜像：
+                               arm64/pve : GPT + FAT32 ESP + GRUB arm64 → syno-arm-pve-arm64-<model>.img.gz
+                               arm32/uboot: boot.scr + zImage + dtb + rd.bin → boot.img(FAT32)
+  image [board]              同 bootimg（别名）
+  all   [board]              pat → kernel → bootimg
 
 清理:
   clean                      删除当前板卡构建目录 build/<board>
   clean-all                  删除整个 build/
 
 常用环境变量（覆盖 boards/*.conf 默认值）:
-  DSM_MODEL=DS116            目标 DS 机型（armada38x 家族）
+  DSM_MODEL=DS423|DS124      目标 DS 机型
   DSM_PAT_VERSION=7.4.1      PAT 版本（7.4.1 / 7.4 / 7.2.2 / 7.1.1）
-  CROSS_COMPILE=...          ARM32 工具链前缀
-  KERNEL_SRC=...             linux-3.10.x-bsp 源码目录
-  SYNO_MAX_DISKS=1           synoinfo maxdisks
+  CROSS_COMPILE=...          交叉工具链前缀
+  KERNEL_SRC=...             内核源码目录
+  SYNO_MAX_DISKS=4           synoinfo maxdisks（留空 = 保持 PAT 默认）
+  SYNO_MAC1 / SYNO_SN        固定 MAC / SN（写进内核命令行）
   JOBS=$(nproc)              并行编译数
-EOF
+USAGE
 }
 
 cmd="${1:-help}"
@@ -55,29 +60,34 @@ case "${cmd}" in
     ;;
   status)
     load_board_profile "${1:-}"
-    cat <<EOF
+    cat <<EOI
 BOARD_ID            = ${BOARD_ID}
 SOC                 = ${SOC} (${SOC_FAMILY}, ARCH=${KERNEL_ARCH})
+BOARD_DESC          = ${BOARD_DESC}
 DSM_MODEL           = ${DSM_MODEL}  (unique=synology_${DSM_PLATFORM_ARCH}_${PAT_MODEL})
 DSM_PAT_VERSION     = ${DSM_PAT_VERSION}  (build $(pat_build_for_version "${DSM_PAT_VERSION}"))
 PAT_URL             = $(pat_url)
+DSM_KERNEL_SERIES   = ${DSM_KERNEL_SERIES}
 KERNEL_SRC          = ${KERNEL_SRC}
 KERNEL_DEFCONFIG    = ${KERNEL_DEFCONFIG}
-DTB_NAME            = ${DTB_NAME}
+KERNEL_TARGET       = ${KERNEL_TARGET}
+DTB_NAME            = ${DTB_NAME:-<none>}
+INITRD_FORMAT       = ${INITRD_FORMAT}
+BOOT_MODE           = ${BOOT_MODE}
 CROSS_COMPILE       = ${CROSS_COMPILE:-<auto>}
 BUILD_DIR           = ${BOARD_BUILD_DIR}
 OUT_DIR             = ${BOARD_OUT_DIR}
 BOOT_PART           = ${BOOT_PART_SIZE_MB}MiB ${BOOT_FS_TYPE} label=${BOOT_FS_LABEL}
 CONSOLE             = ${CONSOLE}
-EOF
+EOI
     ;;
   fetch)
     load_board_profile "${1:-}"
-    exec "${SELF_DIR}/fetch-sources.sh"
+    exec "${SELF_DIR}/fetch-sources.sh" "${1:-}"
     ;;
   pat)
     load_board_profile "${1:-}"
-    exec "${SELF_DIR}/download_and_patch_pat.sh"
+    exec "${SELF_DIR}/download_and_patch_pat.sh" "${1:-}"
     ;;
   patch-initrd)
     load_board_profile "${1:-}"
@@ -86,17 +96,17 @@ EOF
     ;;
   kernel)
     load_board_profile "${1:-}"
-    exec "${SELF_DIR}/build-kernel.sh"
+    exec "${SELF_DIR}/build-kernel.sh" "${1:-}"
     ;;
-  bootimg)
+  bootimg|image)
     load_board_profile "${1:-}"
-    exec "${SELF_DIR}/pack-boot.sh"
+    exec "${SELF_DIR}/pack-boot.sh" "${1:-}"
     ;;
   all)
     load_board_profile "${1:-}"
-    "${SELF_DIR}/download_and_patch_pat.sh"
-    "${SELF_DIR}/build-kernel.sh"
-    "${SELF_DIR}/pack-boot.sh"
+    "${SELF_DIR}/download_and_patch_pat.sh" "${1:-}"
+    "${SELF_DIR}/build-kernel.sh" "${1:-}"
+    "${SELF_DIR}/pack-boot.sh" "${1:-}"
     ;;
   clean)
     load_board_profile "${1:-}"

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 公共函数库：PAT 下载/解包、initrd（uImage + LZMA cpio）解包/重打包、synoinfo 修补。
+# 公共函数库：PAT 下载/解包、initrd 解包/重打包（arm32: uImage+LZMA cpio；arm64: 裸 LZMA cpio）、synoinfo 修补。
 # 依赖：curl、xz(lzma)、cpio、mkimage(u-boot-tools)、fdtput/fdtget(device-tree-compiler)、g++/libsodium/msgpack（构建 SynoXtract）
 
-msg()  { printf '[s805-syno] %s\n' "$*" >&2; }
-warn() { printf '[s805-syno] warning: %s\n' "$*" >&2; }
-die()  { printf '[s805-syno] error: %s\n' "$*" >&2; exit 1; }
+msg()  { printf '[syno-arm] %s\n' "$*" >&2; }
+warn() { printf '[syno-arm] warning: %s\n' "$*" >&2; }
+die()  { printf '[syno-arm] error: %s\n' "$*" >&2; exit 1; }
 
 need_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "missing required command: $1${2:+ ($2)}"
@@ -154,18 +154,30 @@ copy_initrd_root() {
 }
 
 # pack_dir_to_rd <root_dir> <out_rd.bin> <image_name>
+# INITRD_FORMAT=uimage     → 64 字节 legacy uImage 头 + LZMA cpio（armada38x / arm32）
+# INITRD_FORMAT=lzma-cpio  → 裸 LZMA cpio（rtd1619b / arm64，PAT 里原样）
 pack_dir_to_rd() {
   local root="$1" out="$2" name="$3"
   local payload
-  need_cmd cpio need_cmd lzma need_cmd mkimage
+  need_cmd cpio need_cmd lzma
+  mkdir -p "$(dirname "${out}")"
   payload="$(mktemp "${TMPDIR:-/tmp}/rd-payload.XXXXXX")"
   (
     cd "${root}"
     find . -print0 | cpio --null -o -H newc --owner=0:0 --quiet | compact_lzma > "${payload}"
   ) || die "failed to pack initrd root ${root}"
-  mkimage -A arm -O linux -T ramdisk -C none \
-    -a "${RAMDISK_LOAD_ADDR}" -e "${RAMDISK_LOAD_ADDR}" \
-    -n "${name}" -d "${payload}" "${out}" >/dev/null || die "mkimage failed for ${out}"
+  case "${INITRD_FORMAT:-uimage}" in
+    uimage)
+      need_cmd mkimage
+      mkimage -A arm -O linux -T ramdisk -C none \
+        -a "${RAMDISK_LOAD_ADDR}" -e "${RAMDISK_LOAD_ADDR}" \
+        -n "${name}" -d "${payload}" "${out}" >/dev/null || die "mkimage failed for ${out}"
+      ;;
+    lzma-cpio)
+      mv -f "${payload}" "${out}"
+      ;;
+    *) die "unsupported INITRD_FORMAT: ${INITRD_FORMAT}" ;;
+  esac
   rm -f "${payload}"
   msg "packed rd.bin: ${out} ($(du -h "${out}" | awk '{print $1}'))"
 }
@@ -200,26 +212,33 @@ validate_max_disks() {
   [ "${max_disks}" -gt 0 ] || die "SYNO_MAX_DISKS must be greater than zero"
 }
 
-# S805 没有 SATA，也没有 DS116 的 model.dtb（SupportPortMappingV2 关闭）。
-# 盘位适配只动 synoinfo.conf：maxdisks / 端口掩码 / 关掉 LED 亮度调节（没有群晖的 i2c 调光芯片）。
-patch_synoinfo_s805() {
-  local max_disks="${SYNO_MAX_DISKS:-1}"
-  local internal_cfg="${SYNO_INTERNAL_PORTCFG:-0x1}"
-  local usb_cfg="${SYNO_USB_PORTCFG:-0x30000}"
+# 盘位适配只动 synoinfo.conf：
+#   - SYNO_MAX_DISKS 非空时改 maxdisks / 端口掩码 / max_sys_raid_disks（S805 没有 SATA，DS116 无 model.dtb）；
+#   - 空则沿用 PAT 自带的官方值（arm64 PVE 直接用 DS423 的 maxdisks=4 / internalportcfg）。
+# 另外统一关掉 LED 亮度/行为（没有群晖的 i2c 调光芯片，scemd 会 6 秒一条报错刷日志）。
+patch_synoinfo() {
+  local max_disks="${SYNO_MAX_DISKS:-}"
+  local internal_cfg="${SYNO_INTERNAL_PORTCFG:-}"
+  local usb_cfg="${SYNO_USB_PORTCFG:-}"
   local synoinfo
 
-  validate_max_disks "${max_disks}"
-
-  msg "patching initrd synoinfo (maxdisks=${max_disks} internal=${internal_cfg} usb=${usb_cfg})"
+  if [ -n "${max_disks}" ]; then
+    validate_max_disks "${max_disks}"
+    msg "patching initrd synoinfo (maxdisks=${max_disks} internal=${internal_cfg:-unchanged} usb=${usb_cfg:-unchanged})"
+  else
+    msg "keeping PAT synoinfo disk layout (SYNO_MAX_DISKS unset)"
+  fi
   for synoinfo in \
     "${PATCHED_RD_DIR}/etc/synoinfo.conf" \
     "${PATCHED_RD_DIR}/etc.defaults/synoinfo.conf"; do
     need_file "${synoinfo}"
-    set_synoinfo_kv "${synoinfo}" maxdisks "${max_disks}"
-    set_synoinfo_kv "${synoinfo}" internalportcfg "${internal_cfg}"
-    set_synoinfo_kv "${synoinfo}" usbportcfg "${usb_cfg}"
-    if grep -q '^max_sys_raid_disks=' "${synoinfo}" || grep -q '^supportraid="yes"' "${synoinfo}"; then
-      set_synoinfo_kv "${synoinfo}" max_sys_raid_disks "${max_disks}"
+    if [ -n "${max_disks}" ]; then
+      set_synoinfo_kv "${synoinfo}" maxdisks "${max_disks}"
+      [ -n "${internal_cfg}" ] && set_synoinfo_kv "${synoinfo}" internalportcfg "${internal_cfg}"
+      [ -n "${usb_cfg}" ] && set_synoinfo_kv "${synoinfo}" usbportcfg "${usb_cfg}"
+      if grep -q '^max_sys_raid_disks=' "${synoinfo}" || grep -q '^supportraid="yes"' "${synoinfo}"; then
+        set_synoinfo_kv "${synoinfo}" max_sys_raid_disks "${max_disks}"
+      fi
     fi
     if grep -q '^support_led_brightness_adjustment=' "${synoinfo}"; then
       set_synoinfo_kv "${synoinfo}" support_led_brightness_adjustment "no"
@@ -302,9 +321,9 @@ patch_initrd_root() {
     apply_patch_series
   )
 
-  patch_synoinfo_s805
-  ENABLE_BOOTANIM="${ENABLE_BOOTANIM:-0}" SOC="${SOC}" ARCH="${KERNEL_ARCH}" \
-    "${PATCH_ROOT_DIR}/0000-s805-initrd-fixes.sh" "${PATCHED_RD_DIR}"
+  patch_synoinfo
+  ENABLE_BOOTANIM="${ENABLE_BOOTANIM:-0}" SOC="${SOC}" ARCH="${KERNEL_ARCH}" BOARD_ID="${BOARD_ID}" \
+    "${PROJECT_DIR}/${INITRD_PATCH_SCRIPT}" "${PATCHED_RD_DIR}"
 
   install_syno_hddmon
   stage_extra_modules
