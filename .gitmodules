@@ -1,0 +1,3 @@
+[submodule "tools/SynoXtract"]
+	path = tools/SynoXtract
+	url = https://github.com/prt1999/SynoXtract.git

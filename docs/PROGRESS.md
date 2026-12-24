@@ -1,0 +1,52 @@
+# 进度记录 / PROGRESS
+
+> 关键进展都会在这里记一行，并同步推送 GitHub。
+> 当前环境：构建机（Linux x86_64），**尚未上玩客云真机**。真机项标注 `[待真机]`。
+
+## 阶段 0 — 调研结论（2026-12-25）
+
+- 目标平台锁定：**armada38x / DS116 / DSM 7.4.1-90080 / Linux 3.10.108 / ARMv7**。
+  - 32 位 ARM 在 DSM 7.4 只剩 `armada38x`、`alpine`、`alpine4k`、`monaco`，全部是 Linux 3.10.108；
+    `armada37xx` 等是 ARMv8 64 位，S805（Cortex-A5，ARMv7-A）跑不了。
+  - DSM 7.4 是 32 位 ARM 的终点版本（官方 release notes）。
+- 下载并验证了 `DSM_DS116_90080.pat`（321,773,802 字节，7.4.1-90080）：
+  - `VERSION`：`unique="synology_armada38x_ds116"`，`productversion="7.4.1"`，`buildnumber="90080"`。
+  - `zImage`：2,247,104 字节，u-boot legacy uImage，`Linux-3.10.108, Linux/ARM`。
+  - `rd.bin`：3,381,022 字节，u-boot legacy uImage（Load 0x08000000），LZMA cpio。
+  - PAT 里还有 `uboot_DS116.bin`（983,040 字节，Marvell 平台 u-boot，不可用于 Amlogic）。
+- DS116 initrd 的结构与 rk_syno_pack 的 DS423 不同：
+  - **没有 `etc/model.dtb`**（`SupportPortMappingV2` 关闭），盘位只靠 `synoinfo.conf`：
+    `maxdisks="1"`、`internalportcfg="0x1"`、`usbportcfg="0x30000"`、`platform_name="armada38x"`。
+  - initrd 内 `/lib/modules` 只有 15 个 armada38x 模块（`ehci-orion.ko`、`synobios.ko`、`usb-storage.ko`…）。
+  - `/init` → busybox，busybox 内建 inittab 会执行 `/bin/ash /linuxrc.syno`；`/linuxrc.syno` → `/linuxrc.syno.impl`；
+    挂 rootfs 的判断锚点在 `if [ -f ${Mnt}/.noroot ]; then`（第 937 行）。
+  - webman `reboot.cgi` 第 37 行是 `\treboot`（会被 `reboot -f` 替换）。
+- Synology armada38x GPL 内核源码：`linux-3.10.x-bsp.txz`（82.7MB，解压 618MB），
+  配置在 `synoconfigs/armada38x`（105KB 完整 `.config`，含 `CONFIG_SYNO_*`），源码里**没有** meson/amlogic 代码。
+- 官方工具链：`armada38x-gcc1220_glibc236_hard-GPL.txz`（100MB，`arm-unknown-linux-gnueabi-gcc` 12.2.0）。
+
+## 阶段 1 — 仓库骨架 + PAT/initrd 流水线（已验证）
+
+- 新建仓库结构：`build.sh`、`boards/s805-onecloud.conf`、`scripts/*`、`patches/0000-s805-initrd-fixes.sh`。
+- `./build.sh status` 正常打印生效配置（DS116/7.4.1/PAT URL/工具链/串口 ttyAML0）。
+- `./build.sh pat` 在 DS116 7.4.1 PAT 上跑通全链路：
+  1. SynoXtract 从子模块源码编译（g++ + libsodium + msgpack）；
+  2. 提取 `rd.bin`/`zImage`/`VERSION`，剥离 64 字节 uImage 头 → `lzma -dc | cpio -idm` 解包 initrd；
+  3. 修补 `synoinfo.conf`（maxdisks/internalportcfg/usbportcfg/关 LED 调光）；
+  4. 执行 `patches/0000-s805-initrd-fixes.sh`：安装 `s805_sync_model_dtb.sh` 钩子（`linuxrc.syno.impl` 第 937 行前）、
+     `reboot.cgi` 改 `/sbin/reboot -f`；
+  5. `cpio | lzma -9` 重打包 + `mkimage -T ramdisk -a 0x08000000` 包成 uImage。
+- 产出验证：
+  - `rd.bin` 3,377,237 字节；`dumpimage -l` 显示 `ARM Linux RAMDisk Image`，Image Name `synology_armada38x_ds116 90080`。
+  - 二次解包确认：`s805_sync_model_dtb.sh` 已安装、钩子在 `linuxrc.syno.impl:937`、`reboot.cgi:37` 已改为 `/sbin/reboot -f`。
+  - sha256：`435dac621c854b9d6b1a62f7fe0047896fad4cf6aee9b24fb0298e31e0840901`
+
+## 阶段 2 — 内核（进行中）
+
+- 已下载并解压 Synology `linux-3.10.x-bsp` + `armada38x` 工具链到 `build/`（不入库，`./build.sh fetch` 可复现）。
+- 基线编译（Synology `synoconfigs/armada38x` 原样配置）：
+  - gcc 12 下 `scripts/dtc` 报 `yylloc multiple definition`（老内核缺 `-fcommon`），加 `HOSTCFLAGS="-Wall -fcommon"` 解决。
+  - 结果见下一条 milestone 记录。
+- `[待做]` meson8b 板级移植（`arch/arm/mach-meson`、clk/pinctrl/mmc/stmmac/usb、`meson8b-onecloud-dsm.dts`、`s805_onecloud_dsm_defconfig`）。
+- `[待做]` 内核版本保持 `3.10.108`（空 LOCALVERSION），保证 PAT 里预编译 `synobios.ko` 的 vermagic 能对上。
+- `[待真机]` u-boot 侧：社区 hinas 底包 `boot.scr` 引导（`load mmc 0:1` + `bootm`）实测。

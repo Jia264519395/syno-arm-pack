@@ -1,0 +1,9 @@
+build/
+s805-work/
+*.pat
+*.txz
+*.img
+*.bin
+!patches/**/*.bin
+!kernel/**/*.dtb
+.DS_Store
