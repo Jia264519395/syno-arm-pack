@@ -56,9 +56,12 @@
 ## 阶段 2 — 内核（进行中）
 
 - 已下载并解压 Synology `linux-3.10.x-bsp` + `armada38x` 工具链到 `build/`（不入库，`./build.sh fetch` 可复现）。
-- 基线编译（Synology `synoconfigs/armada38x` 原样配置）：
-  - gcc 12 下 `scripts/dtc` 报 `yylloc multiple definition`（老内核缺 `-fcommon`），加 `HOSTCFLAGS="-Wall -fcommon"` 解决。
-  - 结果见下一条 milestone 记录。
+- 基线编译（Synology `synoconfigs/armada38x` 原样配置）踩到两个坑，已在 `scripts/build-kernel.sh` 修掉：
+  1. gcc 12 + 老内核 dtc：`scripts/dtc/dtc-lexer.lex.o` 报 `yylloc multiple definition` → 加 `HOSTCFLAGS="-Wall -fcommon"`。
+  2. `No rule to make target 'signing_key', needed by 'signing_key.x509'`：Synology 配置 `CONFIG_MODULE_SIG=y`，
+     签名密钥 `/lnxscripts/config/signing_key` 不随 GPL 包发布 → 构建时 `scripts/config --disable MODULE_SIG` 等
+     （官方配置 `MODULE_SIG_FORCE` 本来就是关的，预编译 `synobios.ko` 照样能加载）。
+  - 工具链：Synology `arm-unknown-linux-gnueabi-gcc` 12.2.0 可正常编译 ARMv7 内核。
 - `[待做]` meson8b 板级移植（`arch/arm/mach-meson`、clk/pinctrl/mmc/stmmac/usb、`meson8b-onecloud-dsm.dts`、`s805_onecloud_dsm_defconfig`）。
 - `[待做]` 内核版本保持 `3.10.108`（空 LOCALVERSION），保证 PAT 里预编译 `synobios.ko` 的 vermagic 能对上。
 - `[待真机]` u-boot 侧：社区 hinas 底包 `boot.scr` 引导（`load mmc 0:1` + `bootm`）实测。
