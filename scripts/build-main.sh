@@ -30,6 +30,7 @@ syno-arm-pack — 群晖 DSM 的 ARM 引导/移植工程（RR 式引导镜像）
                                arm64/pve : GPT + FAT32 ESP + GRUB arm64 → syno-arm-pve-arm64-<model>.img.gz
                                arm32/uboot: boot.scr + zImage + dtb + rd.bin → boot.img(FAT32)
   image [board]              同 bootimg（别名）
+  burn  [board]              S805 专用：打包 Amlogic USB Burning Tool 线刷包（.burn.img）
   all   [board]              pat → kernel → bootimg
 
 清理:
@@ -101,6 +102,10 @@ EOI
   bootimg|image)
     load_board_profile "${1:-}"
     exec "${SELF_DIR}/pack-boot.sh" "${1:-}"
+    ;;
+  burn)
+    load_board_profile "${1:-}"
+    exec "${SELF_DIR}/pack-burn-s805.sh" "${1:-}"
     ;;
   all)
     load_board_profile "${1:-}"

@@ -3,7 +3,7 @@
 群晖 DSM 的 **ARM 引导 / 移植工程（RR 式引导镜像）**：一套仓库、一套板卡配置、一套命令，同时支持 **arm64** 与 **arm32**。
 
 - **arm64**：在 **Proxmox VE arm64 虚拟机**（QEMU `virt` + UEFI/AAVMF + virtio）里引导群晖 DSM 7.4.1（**DS423 / rtd1619b / Linux 5.10.55**）—— 当前主线，见下文。
-- **arm32**：晶晨 **S805** 盒子（玩客云、赚钱宝二代）跑 DSM 7.4.1（**DS116 / DS216j / armada38x / Linux 3.10.108**）—— 已有骨架与主机侧流水线，内核 meson8b 移植进行中。
+- **arm32**：晶晨 **S805** 盒子（玩客云、赚钱宝二代）跑 DSM 7.4.1（**DS116 / DS216j / armada38x / Linux 3.10.108**）—— 内核已移植，并可打包 Amlogic USB Burning Tool 线刷包（玩客云 eMMC / 赚钱宝二代 NAND+eMMC）。
 - 命名由来：本仓库从 [rk_syno_pack](https://github.com/931122/rk_syno_pack)（Rockchip arm64）的思路演化而来，并升级为"像 **RR（RedPill Recovery）** 一样的引导器项目"：
   一个可导入 PVE / 刷盘的**引导镜像** + GRUB 菜单 + 一条 `pve-arm64-vm.sh` 一键建 VM 命令。
 
@@ -165,4 +165,29 @@ tools/SynoXtract/              PAT 解密解包（git submodule）
 ./build.sh bootimg s805-onecloud # boot.scr + boot.img(FAT32)，用占位内核冒烟通过
 ```
 
-细节见 [docs/PROGRESS.md](docs/PROGRESS.md)、[docs/INSTALL-onecloud.md](docs/INSTALL-onecloud.md)。两者的差异（uImage 头、无 model.dtb、eMMC/USB 存储路线等）在文档里都有记录。
+### USB Burning Tool 线刷包（可直接刷入）
+
+| 设备 | 存储 | 线刷包 | 说明 |
+|---|---|---|---|
+| 玩客云 OneCloud（S805/1GB） | eMMC | `s805-onecloud-ds116-dsm.burn.img` | DS116，U-Boot + FAT32 引导分区（boot.scr/zImage/rd.bin/DTB） |
+| 赚钱宝二代 WS1508（S805/512MB） | NAND | `s805-zqb2-nand-ds216j-dsm.burn.img` | DS216j，U-Boot 已把 NAND `nandargs` 改为 DSM 参数；boot 分区为 Android boot.img（uImage+裸 initrd+DTB） |
+| 赚钱宝二代 WS1508（S805/512MB） | eMMC | `s805-zqb2-emmc-ds216j-dsm.burn.img` | DS216j，eMMC boot 分区为 FAT32（与玩客云同结构） |
+
+下载：https://github.com/Jia264519395/syno-arm-pack/releases/tag/s805-dsm-v1
+
+用法（Windows）：打开 **Amlogic USB Burning Tool** → 文件 → 导入烧录包 → 选对应 `.burn.img` → 校验通过后开始  
+（需 **断电→按住复位键→USB 插入电脑** 进入烧录模式；玩客云/赚钱宝二代均使用双公头 USB 线接靠近网口的 USB 口）。  
+刷完后把 **已安装 DSM 或待安装 DSM 的 USB 硬盘** 接到盒子 USB 口，上电即可由内置引导加载内核/initrd，DSM 系统盘走 USB 硬盘（安装时选 USB 硬盘，不使用 eMMC/NAND 作为系统盘）。
+
+重新生成（可复现）：
+
+```bash
+./build.sh burn s805-onecloud    # → build/out/s805-onecloud/ds116/s805-onecloud-ds116-dsm.burn.img
+./build.sh burn s805-zqb2        # → NAND + eMMC 两个 .burn.img（build/out/s805-zqb2/ds216j/）
+```
+
+打包脚本 `scripts/pack-burn-s805.sh`：下载并校验 `hzyitc/u-boot` 玩客云底包与 `hzyitc/AmlImg`；赚钱宝二代使用仓库内 `prebuilt/ws1508-uboot-dsm.burn.img`（基于 dann2333/ws1508-armbian U-Boot 重建，仅改 `nandargs` 为 `root=/dev/md0 rw netif_num=1 syno_hw_version=DS216J syno_fw_version=M.115 console=ttyS0,115200n8 mem=512M` 并补齐 GCC12 编译兼容）。线刷包均用 `AmlImg unpack` 回读校验过引导分区。
+
+> 注意：线刷包内置的是**引导**（U-Boot + 内核 + initrd + DTB），不包含 DSM 系统本身；DSM 系统盘必须是 USB 硬盘。玩客云 DS116 / 赚钱宝二代 DS216j 均尚未真机验证启动，首次上机建议接 TTL（115200）看日志。
+
+细节见 [docs/PROGRESS.md](docs/PROGRESS.md)、[docs/INSTALL-onecloud.md](docs/INSTALL-onecloud.md)、[docs/INSTALL-s805-burn.md](docs/INSTALL-s805-burn.md)。两者的差异（uImage 头、无 model.dtb、eMMC/USB 存储路线等）在文档里都有记录。
