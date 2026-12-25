@@ -191,3 +191,22 @@ UEFI 链路踩的两个坑（都已修，细节见 `docs/ARCH-arm64.md`）：
 
 结论：**“RR 式”单引导镜像（GPT+ESP+GRUB 菜单）+ 一键 PVE 建 VM 脚本**已具备在 PVE arm64 上导入启动的全部条件；
 本环境（x86）无法跑 PVE arm64 真机，`qm` 建 VM 与真实安装 DSM 仍需在 PVE arm64 上验收。已知小问题：`rtk_bootstatus_init` 启动 oops（Realtek 私有寄存器，非致命）、`scemd` 调 LED 触发的 `ledtrig_syno_disk_led_on` 空指针 oops（QEMU 无 LED 设备，非致命）、`syno_hddmon` 加载失败（原因待查）。
+
+
+## 里程碑 9：S805 玩客云 meson8b 内核编译打通 + boot.img 重新打包
+
+产物（`build/out/s805-onecloud/ds116/`）：
+
+| 文件 | 大小 | 说明 |
+|---|---|---|
+| `zImage` | 5,057,488 B | Synology 3.10.108 + meson8b BSP 原始 zImage |
+| `zImage.uImage` | 5,057,552 B | u-boot legacy uImage（load/entry 0x01008000） |
+| `meson8b_onecloud.dtb` | 20,307 B | 玩客云设备树（含标准 memory/reg） |
+| `boot.scr` | 892 B | 启动脚本 uImage |
+| `boot.img` | 64 MiB | FAT32 引导分区镜像（BOOTDISK，含以上 4 项 + rd.bin） |
+| `rd.bin` | 3,377,237 B | DS116 修补版 initrd（uImage） |
+
+- 内核：`linux-3.10.108` + odroidc meson8b BSP，配置 `kernel/configs/s805_onecloud_dsm_defconfig`，
+  DTS `kernel/dts/meson8b_onecloud.dts`；适配与修复细节见 `docs/KERNEL-s805.md`。
+- 打包工具：`tools/mkuimage.py`（纯 Python 生成 uImage）、`tools/mkfat32.py`（生成带 LFN 的 FAT32 引导镜像）。
+- 状态：**尚未真机/串口验证**；赚钱宝二代（WS1508）待补 NAND/PHY DTS 与镜像。

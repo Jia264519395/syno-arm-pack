@@ -27,9 +27,9 @@ sudo dd if=build/out/s805-onecloud/ds116/boot.img of=/dev/sdX bs=1M conv=fsync
 | 文件 | 说明 |
 |---|---|
 | `boot.scr` | u-boot autoscript：设 bootargs，load 三个 uImage，`bootm` |
-| `zImage` | 自编 meson8b DSM 内核（u-boot legacy uImage） |
+| `zImage` | 自编 meson8b DSM 内核（u-boot legacy uImage，load 0x01008000） |
 | `rd.bin` | 修补过的 DS116 initrd（uImage） |
-| `meson8b-onecloud-dsm.dtb` | 玩客云设备树 |
+| `meson8b_onecloud.dtb` | 玩客云设备树（FAT 内 8.3 短名 MESON8B.DTB） |
 
 ## 4. 首次启动（安装 DSM）
 
@@ -42,6 +42,7 @@ sudo dd if=build/out/s805-onecloud/ds116/boot.img of=/dev/sdX bs=1M conv=fsync
 
 ## 5. 已知待验证项 / 可能卡住的地方
 
+- meson8b 内核已完成编译并打入 `boot.img`，但**尚未在真机验证**；串口应看到 `Linux version 3.10.108` 与 `ttyS0` 日志。
 - meson8b 内核能否与 DS116 initrd 里的 `synobios.ko` 对上（vermagic `3.10.108` 相同，但平台符号不同）。
 - DSM 的盘位发现：`synoinfo.conf` 里只有 1 个内置槽位（DS116 设计），eMMC 作为系统盘是否被 Storage Manager 认作内部盘。
 - USB 盘能否创建存储池（DSM 默认把 USB 当外接设备）。
