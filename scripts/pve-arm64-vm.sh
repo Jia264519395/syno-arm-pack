@@ -107,6 +107,7 @@ run qm create "${VMID}" \
   --sockets 1 --cores "${CORES}" --memory "${MEMORY}" \
   --scsihw virtio-scsi-pci \
   --efidisk0 "${STORAGE}:4,efitype=4m,pre-enrolled-keys=0" \
+  --acpi 0 \
   --net0 "virtio,bridge=${BRIDGE}" \
   --serial0 socket \
   --onboot "${ONBOOT}"
@@ -139,6 +140,10 @@ fi
 qm set "${VMID}" --smbios1 "uuid=$(cat /proc/sys/kernel/random/uuid),manufacturer=$(echo -n 'syno-arm-pack' | base64 -w0),product=$(echo -n 'PVE-arm64' | base64 -w0),base64=1"
 
 echo
+# 说明：--acpi 0 是必须的。群晖 rtd1619b 5.10 内核没有 CONFIG_ACPI，只能靠设备树启动；
+# QEMU 一旦给虚拟机生成 ACPI 表，AAVMF(OVMF arm64) 就只提供 ACPI、不再把 QEMU 的设备树
+# 放进 EFI 配置表，于是 GRUB/EFI stub 拿到的是空 DTB → 内核 panic "No interrupt controller found"。
+# 关掉 ACPI 后 AAVMF 走 DT 模式，EFI stub 打印 "Using DTB from configuration table"。
 echo "Created VMID=${VMID}."
 echo "  引导盘 : scsi0 (syno-arm 引导镜像: ESP + GRUB + DSM 内核/initrd)"
 echo "  数据盘 : scsi1 (${DATA_GB}G, virtio-scsi → DSM 里是内置盘位)"

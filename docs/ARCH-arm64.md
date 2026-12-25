@@ -94,9 +94,11 @@ initrd 里与虚拟机相关的预编译模块（`/usr/lib/modules/`，vermagic 
 | 开关 | 作用 / 坑 |
 |---|---|
 | `CONFIG_LOCALVERSION="+"` | 官方产品配置是 `""`；改成 `+` 对齐官方内核 release **`5.10.55+`**，预编译 `synobios.ko` 等 vermagic 才匹配 |
+| **`CONFIG_EFI=y`**（arm64 默认 y，产品配置是 `# CONFIG_EFI is not set`） | 打开后 `EFI_STUB/EFI_GENERIC_STUB/EFI_ARMSTUB_DTB_LOADER/EFI_GENERIC_STUB_INITRD_CMDLINE_LOADER` 自动选中，`Image` 开头变成 PE/COFF 的 `MZ..` 并带 `EFI stub:` 代码。**GRUB arm64 的 `linux` 命令只认带 EFI stub 的 Image**，否则报 `plain image kernel not supported - rebuild with CONFIG_(U)EFI_STUB` |
 | `CONFIG_MODULE_SIG` **关闭**（连带 `MODULE_SIG_ALL`） | 官方配置 `MODULE_SIG=y`、`MODULE_SIG_KEY="synology/certs/signing_key.pem"`，而 GPL 源码包里 `synology/certs/` 是空的（私钥只在官方构建系统里），不关会在签名模块时报错；`MODULE_SIG_FORCE` 本来就是关的，预编译 `synobios.ko` 照样能加载 |
 | `CONFIG_SYSTEM_TRUSTED_KEYS=""`、`CONFIG_SYSTEM_REVOCATION_KEYS=""` | 官方指向 `synology/certs/trusted_certificates.pem`，同样不存在 |
 | `CONFIG_DEBUG_INFO=n`、`CONFIG_DEBUG_INFO_BTF=n` | 官方产品配置开了 `DEBUG_INFO=y` + `DEBUG_INFO_BTF=y`（需要 pahole/libelf，且 2 核 4GB 机器上链接带调试信息的 vmlinux 又慢又容易 OOM）；只影响调试符号，不影响功能 |
+| 内核补丁（`kernel/patches/arm64/`） | `0001-sd-syno-virtio-scsi-boot-slot-fallback.patch`：修 `sd.c` 在 `SYNO_VIRTIO_SCSI_DEVICE=y` 下引用未定义的 `CONFIG_SYNO_KVMX64_PCI_SLOT_BOOT` |
 | `CONFIG_PCI_HOST_GENERIC=y` | QEMU virt 的 `pci-host-ecam-generic`，virtio-pci 挂在它下面（官方产品配置没开） |
 | `CONFIG_SERIAL_AMBA_PL011=y` + `SERIAL_AMBA_PL011_CONSOLE=y` | `ttyAMA0` 串口 / `earlycon=pl011,0x9000000`（官方产品配置是 `# ... is not set`） |
 | `CONFIG_VIRTIO_MENU=y`（已有）、`VIRTIO_PCI=y`、`VIRTIO_MMIO=y`、`VIRTIO_BLK=y`、`VIRTIO_NET=y`、`VIRTIO_CONSOLE=y`、`VIRTIO_BALLOON=y`、`HW_RANDOM=y`+`HW_RANDOM_VIRTIO=y`、`VIRTIO_INPUT=m` | 虚拟磁盘、网卡、控制台、气球、随机数；产品配置里只有 `VIRTIO_MENU=y`，其余都是 `not set` |
@@ -143,7 +145,12 @@ PVE arm64 虚拟机（arch aarch64 / machine virt / bios ovmf）
 - ESP 里：`/EFI/BOOT/BOOTAA64.EFI`、`/boot/Image`、`/boot/uInitrd`、`/boot/grub/grub.cfg`
 - 散装：`Image`、`uInitrd`、`grub.cfg`、`*.sha256`
 
-### GRUB 的两个坑（已在脚本里修掉）
+### 内核编译/链接的两个坑（补丁与配置已处理）
+
+1. **`undefined reference to __arm64_sys_syno_*`**：基线不能用 `rtd161xxb_nas_spi_defconfig`（见上文），要用官方产品配置。
+2. **`drivers/scsi/sd.c` 编译失败** `‘CONFIG_SYNO_KVMX64_PCI_SLOT_BOOT’ undeclared`：打开 `SCSI_VIRTIO` 后 `SYNO_VIRTIO_SCSI_DEVICE=y`（默认 y），它引用只对 KVMX64 平台定义的 `SYNO_KVMX64_PCI_SLOT_BOOT`。补丁 `kernel/patches/arm64/0001-sd-syno-virtio-scsi-boot-slot-fallback.patch` 在非 KVM 平台补 `#define CONFIG_SYNO_KVMX64_PCI_SLOT_BOOT 0xff`（永远匹配不到 PCI slot）→ virtio-scsi 盘归类为 `SYNO_DISK_VIRTIO_SCSI` 并命名成 `sata1..`（实测日志 `sd 0:0:0:0: [sata1] Attached SCSI disk`），不会误判成 SYNOBOOT。
+
+### GRUB / UEFI 的四个坑（已在脚本里修掉）
 
 1. **standalone EFI 的默认 root 是 `(memdisk)`**：`grub-mkstandalone` 把 `grub.cfg` 内嵌在 memdisk 里，
    `$root` 默认就是 `(memdisk)`，直接 `linux /boot/Image` 会报 `file '/boot/Image' not found`。
@@ -151,6 +158,13 @@ PVE arm64 虚拟机（arch aarch64 / machine virt / bios ovmf）
    `--modules` 里要加 `search_label`（或 `search_fs_uuid`）。
 2. **GRUB 脚本语法**：GRUB 的 `[ ... ]` / `||` 组合容易报 `syntax error` / `Incorrect command`，
    用 `if test -z "$root"; then ... fi` 这种最朴素的写法，并用宿主上的 `grub-script-check grub.cfg` 校验。
+3. **内核必须有 EFI stub**（`CONFIG_EFI=y`，见上）：没有时 GRUB 报 `plain image kernel not supported`。
+4. **虚拟机必须关 ACPI（DT 模式）**：rtd1619b 内核没开 `CONFIG_ACPI`，只能靠设备树。QEMU 只要给 VM 生成了
+   ACPI 表，AAVMF 就只把 ACPI 交给系统、**不**把 QEMU 的 DTB 放进 EFI 配置表；GRUB 找不到固件 FDT，EFI stub
+   打印 `EFI stub: Generating empty DTB` → 内核 `Kernel panic - not syncing: No interrupt controller found`。
+   QEMU 加 `-no-acpi`（测试脚本 `--no-acpi`；PVE 里 `qm set <vmid> --acpi 0`，`pve-arm64-vm.sh` 已带）后，
+   AAVMF 走 DT 模式，EFI stub 打印 `EFI stub: Using DTB from configuration table`，内核拿到 QEMU 生成的完整 DT
+   （CPU/内存/GIC/PL011/PCI ECAM 全在，跟 VM 配置走，无需自带 dtb）。
 
 ### GRUB 模块从哪来
 
@@ -178,7 +192,8 @@ debug 菜单项额外加 `loglevel=8 ignore_loglevel initcall_debug`。
 - [x] PAT → initrd 修补 → 重打包 rd.bin（宿主侧，已验证）
 - [x] 内核配置切到官方 rtd1619b 产品配置（`synology/synoconfigs/rtd1619b`）+ virtio/PL011/PCI_HOST_GENERIC，`SYNO_SYSTEM_CALL` 等符号齐全
 - [x] GRUB arm64 standalone EFI 在 AAVMF + virtio-scsi 盘上启动并显示菜单、读到 `/boot/Image`（占位内核验证）
-- [ ] 自编内核在 QEMU TCG（`scripts/qemu-arm64-test.sh --mode kernel` / `--mode uefi`）下走到 DSM `/init`，见 PROGRESS 阶段 3 的实测记录
+- [x] 自编内核在 QEMU TCG `--mode kernel` 下走到 DSM `/init`（安装模式，SSDP 广播 DS423），见 PROGRESS 里程碑 7
+- [x] GRUB arm64 → EFI stub → 内核（`--mode uefi --no-acpi`，`Using DTB from configuration table`）
 - [ ] 在真正的 PVE arm64 宿主机上跑 `scripts/pve-arm64-vm.sh` 建 VM、`qm start` + `qm terminal` 看日志
 - [ ] DSM 安装流程（Synology Assistant / find.synology.com 上传 `DSM_DS423_90080.pat` 到 virtio-scsi 数据盘）—— 需要 virtio-scsi 盘被 DSM 安装器识别成内置盘位
 - [ ] `synobios.ko` 在 QEMU virt 上是否报错（没有实体硬件监控，可能出现 I2C/GPIO 探测告警）

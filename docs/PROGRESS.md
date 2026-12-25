@@ -129,7 +129,7 @@
 - 内核补丁 `kernel/patches/arm64/0001-sd-syno-virtio-scsi-boot-slot-fallback.patch`：`SYNO_VIRTIO_SCSI_DEVICE=y` 时 `drivers/scsi/sd.c` 引用了只在 KVMX64 平台才定义的 `CONFIG_SYNO_KVMX64_PCI_SLOT_BOOT`；非 KVM 平台补 `#define ... 0xff`，让 virtio-scsi 盘归类为 `SYNO_DISK_VIRTIO_SCSI`（命名 `sata1..`），不会误判成 SYNOBOOT。
 - `CONFIG_EFI=y` 让 Image 带 PE/COFF EFI stub 头——否则 GRUB arm64 的 `linux` 命令报 `plain image kernel not supported - rebuild with CONFIG_(U)EFI_STUB`（先编出的无 EFI 版本在 UEFI 实测验到了这个错）。
 - 最终 `kernel/configs/pve_arm64_dsm_defconfig` 为 624 行 savedefconfig；round-trip `olddefconfig` 与工作 `.config` 逐项一致。
-- 内核 banner：`Linux version 5.10.55+ (...) (aarch64-unknown-linux-gnu-gcc (GCC) 12.2.0, GNU ld (GNU Binutils) 2.38) #2 SMP`；268 个 `.ko`；自编模块 `vermagic=5.10.55+ SMP mod_unload aarch64`，与 PAT 的 `synobios.ko` 一致。
+- 内核 banner：`Linux version 5.10.55+ (...) (aarch64-unknown-linux-gnu-gcc (GCC) 12.2.0, GNU ld (GNU Binutils) 2.38) #2 SMP`（开 EFI 后变为 #3，Image 14,258,688 B，sha256 `1eab7566fdb3bddfecb16c5fca3840c685f0b48a56c12c28c7405124b1f3d0d0`，`MZ..` 开头、含 `EFI stub:` 字符串）；269 个 `.ko`；自编模块 `vermagic=5.10.55+ SMP mod_unload aarch64`，与 PAT 的 `synobios.ko` 一致（里程碑 7 首次成功日志记录时用的是无 EFI stub 的 `#2` Image 14,057,480 B / sha256 `ff96976b...`）。
 
 ## 里程碑 7：QEMU TCG（x86 宿主）kernel 模式冒烟 —— 走到 DSM 安装模式
 
@@ -152,3 +152,42 @@
 
 结论：arm64 主线在 QEMU virt 上 **内核、LZMA initrd、virtio-scsi/virtio-net、synobios、DSM initrd `/init` 全部跑通**，停在“未安装 DSM”的安装模式。
 剩余：UEFI 模式（GRUB 引导镜像）实测、PVE arm64 真机（导入镜像 + 上传 PAT 安装）、`syno_hddmon` 加载失败原因、LED oops 静默化。
+
+## 里程碑 8：RR 式引导镜像 UEFI 全链路实测通过（QEMU TCG + AAVMF）
+
+最终产物（`build/out/pve-arm64/ds423/`）：
+
+| 文件 | 大小 | sha256 |
+|---|---|---|
+| `Image`（5.10.55+ `#3 SMP`，PE/COFF EFI stub） | 14,258,688 B | `1eab7566fdb3bddfecb16c5fca3840c685f0b48a56c12c28c7405124b1f3d0d0` |
+| `uInitrd`（= 修补后的 rd.bin，裸 LZMA cpio） | 4,021,426 B | `6dfacc3e7ef7d2ad77d88ed2dd4691c2141e30224d0ef86114880a184ca3adbc` |
+| `syno-arm-pve-arm64-ds423.img.gz`（160 MiB GPT，解压后 ESP=128 MiB 卷标 SYNOARM） | 12,421,966 B | `451a815d07899216a25f53f08029d64816035fe7e15a48ed835304655719da2f` |
+| `kernel-out/modules/*.ko` | 269 个 | — |
+
+命令：`scripts/qemu-arm64-test.sh --mode uefi --no-acpi --img build/out/pve-arm64/ds423/syno-arm-pve-arm64-ds423.img.gz --timeout 800`
+日志留存：`build/pve-arm64/test/uefi-mode-success.log`（另 `uefi-dt-120s.log` 为早期 120s 截断，`kernel-mode-success.log` 为里程碑 7）
+
+| guest 时间 | 现象 |
+|---|---|
+| — | AAVMF → VirtIO SCSI 盘（boot0）→ `BOOTAA64.EFI` GRUB 2.12 菜单 `*Synology DSM 7.4.1 (DS423) — pve-arm64` → `Loading Synology DSM DS423 kernel...` |
+| — | `EFI stub: Booting Linux Kernel...` → **`EFI stub: Using DTB from configuration table`** → `EFI stub: Loaded initrd from LINUX_EFI_INITRD_MEDIA_GUID device path` → `EFI stub: Exiting boot services and installing virtual address map...` |
+| 0.0s | `Linux version 5.10.55+ ... #3 SMP`（DT 正常，GIC/PL011/PCI 全部就绪） |
+| 432s / 449s | `scsi host0: Virtio SCSI HBA`（数据盘）/ `scsi host1: Virtio SCSI HBA`（引导盘 boot0） |
+| 452s | `sd 0:0:0:0: [sata1] Attached SCSI disk`（数据盘 = 内置盘位 `sata1`） |
+| 457s | `Run /init as init process`（DSM initrd 接管） |
+| 472s | `ds423_synobios: loading out-of-tree module taints kernel`、`synobios: load, major number 201` |
+| 480s+ | `eth0` 10.0.2.15；`minissdpd` + `reg_ssdp_service 10.0.2.15 ... synology_rtd1619b_ds423 eth0`（SSDP 广播 DS423） |
+| 564s | `syno_hddmon` `[FAILED]`（与 kernel 模式一致，待查） |
+| 568–573s | 无 `/dev/md0`（未安装 DSM）→ `The system is going down NOW!` → `reboot: Restarting system`（预期） |
+
+UEFI 链路踩的两个坑（都已修，细节见 `docs/ARCH-arm64.md`）：
+
+1. **Image 必须带 EFI stub（`CONFIG_EFI=y`）**：否则 GRUB arm64 `linux` 命令报
+   `plain image kernel not supported - rebuild with CONFIG_(U)EFI_STUB`（用产品配置原始值编译的 `#2` Image 实测复现）。
+2. **VM 必须关 ACPI（DT 模式）**：默认 ACPI 模式下 EFI stub 打印 `EFI stub: Generating empty DTB` → 内核
+   `Kernel panic - not syncing: No interrupt controller found`（AAVMF 走 ACPI 时不会把 QEMU 的 DTB 放进 EFI 配置表）。
+   QEMU 加 `-no-acpi`（`qemu-arm64-test.sh --no-acpi`），PVE 设 `--acpi 0`（`pve-arm64-vm.sh` 的 `qm create` 已加 `--acpi 0`）；
+   此时 EFI stub 打印 `Using DTB from configuration table`，内核直接用 QEMU 按 VM 配置生成的 DT（CPU/内存/GIC/PL011/PCI ECAM）。
+
+结论：**“RR 式”单引导镜像（GPT+ESP+GRUB 菜单）+ 一键 PVE 建 VM 脚本**已具备在 PVE arm64 上导入启动的全部条件；
+本环境（x86）无法跑 PVE arm64 真机，`qm` 建 VM 与真实安装 DSM 仍需在 PVE arm64 上验收。已知小问题：`rtk_bootstatus_init` 启动 oops（Realtek 私有寄存器，非致命）、`scemd` 调 LED 触发的 `ledtrig_syno_disk_led_on` 空指针 oops（QEMU 无 LED 设备，非致命）、`syno_hddmon` 加载失败（原因待查）。

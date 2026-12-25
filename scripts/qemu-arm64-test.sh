@@ -21,6 +21,7 @@ SMP=2
 TIMEOUT=180
 DISK_GB=40
 APPEND_EXTRA=""
+NO_ACPI=0
 CPU="max"
 GIC=""
 
@@ -54,6 +55,7 @@ while [ $# -gt 0 ]; do
     --cpu) CPU="$2"; shift 2 ;;
     --gic) GIC="$2"; shift 2 ;;
     --extra-append) APPEND_EXTRA="$2"; shift 2 ;;
+    --no-acpi) NO_ACPI=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -88,6 +90,8 @@ COMMON_ARGS=(
   -device scsi-hd,drive=hd0,bus=scsi0.0
   -nic user,model=virtio-net-pci
 )
+
+[ "${NO_ACPI}" = 1 ] && COMMON_ARGS+=(-no-acpi)
 
 # PVE 风格的 virtio 杂项（rng/balloon）
 COMMON_ARGS+=(

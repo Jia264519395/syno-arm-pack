@@ -7,7 +7,7 @@
 - 命名由来：本仓库从 [rk_syno_pack](https://github.com/931122/rk_syno_pack)（Rockchip arm64）的思路演化而来，并升级为"像 **RR（RedPill Recovery）** 一样的引导器项目"：
   一个可导入 PVE / 刷盘的**引导镜像** + GRUB 菜单 + 一条 `pve-arm64-vm.sh` 一键建 VM 命令。
 
-> 状态：**arm64 主机侧已全部打通（PAT → initrd → 内核 → RR 式引导镜像），QEMU 实测进行中**；arm32 处于"基线内核可编、meson8b 板级移植待做"。
+> 状态：**arm64 主机侧已全部打通（PAT → initrd → 内核 → RR 式引导镜像），并在 x86 上用 QEMU TCG 实测通过：`--mode kernel` 与 `--mode uefi --no-acpi` 都从 GRUB/EFI stub 一路走到 DSM initrd `/init`（安装模式，virtio-scsi 盘 `sata1`、synobios 加载、SSDP 广播 DS423）**；PVE arm64 真机（`qm importdisk` + 上传 PAT 安装）待验收。arm32 处于"基线内核可编、meson8b 板级移植待做"。
 > 里程碑与实测记录见 [docs/PROGRESS.md](docs/PROGRESS.md)。**尚未在真机/真 PVE 上验收，任何"已能启动"的结论以 docs 里的实测日志为准。**
 
 ## 目标一览
@@ -110,7 +110,8 @@ scripts/qemu-arm64-test.sh --mode uefi     # 用 AAVMF 固件走 GPT 引导镜�
 | 工具链 | Synology `rtd1619b-gcc1220_glibc236_armv8-GPL.txz` → `aarch64-unknown-linux-gnu-gcc 12.2.0` | 与官方内核同一个工具链 |
 | initrd | PAT 里 `rd.bin` = 裸 **LZMA cpio**（7,360,512 字节，与 arm32 的 uImage 封装不同） | 重打包后 4,021,426 字节；内核必须开 `CONFIG_RD_LZMA`（官方 defconfig 默认没开，已加进我们的 `pve_arm64_dsm_defconfig`） |
 | 内核改动 | 在官方产品配置 `synology/synoconfigs/rtd1619b` 上只加虚拟化相关开关（见 `kernel/configs/pve_arm64_dsm_defconfig`） | `PCI_HOST_GENERIC`、`SERIAL_AMBA_PL011(_CONSOLE)`、`VIRTIO_MENU` + `VIRTIO_PCI/MMIO/BLK/SCSI/NET/CONSOLE/BALLOON`、`SCSI_VIRTIO`、`HW_RANDOM_VIRTIO`、`RD_LZMA`；GIC/GICv3/PSCI/arch timer 官方配置本来就有 |
-| 设备树 | 不需要自带 DTB | QEMU `virt` 自己生成 DT（经 UEFI 配置表 → GRUB → 内核）；内核不开 ACPI，纯 DT 启动 |
+| 设备树 | 不需要自带 DTB | QEMU `virt` 自己生成 DT（经 AAVMF EFI 配置表 → GRUB → EFI stub，日志 `Using DTB from configuration table`）。**VM 必须关 ACPI**（PVE `--acpi 0` / QEMU `-no-acpi`）：内核没开 `CONFIG_ACPI`，而 AAVMF 在有 ACPI 表时不提供固件 DT → 空 DTB → `No interrupt controller found` |
+| EFI stub | 内核需 `CONFIG_EFI=y` | Synology 产品配置默认关了它；不开则 GRUB arm64 报 `plain image kernel not supported - rebuild with CONFIG_(U)EFI_STUB` |
 | 串口 | PL011 `ttyAMA0`（基址 `0x9000000`） | 启动参数 `console=ttyAMA0,115200n8 earlycon=pl011,0x9000000` |
 | 启动参数 | `root=/dev/md0 rw netif_num=1 syno_hw_version=DS423 syno_fw_version=M.115 uio_pdrv_genirq.of_id=generic-uio vender_format_version=2 vendor_format_version=2 fw_devlink=permissive swiotlb=32768 coherent_pool=4M` | 与 rk_syno_pack 的 DS423 参数对齐，只把 console/earlycon 换成 virt 的 PL011 |
 
